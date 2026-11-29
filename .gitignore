@@ -1,6 +1,9 @@
 # Environment secrets
 .env
 
+# Keep the sample template tracked
+!env.sample
+
 # Python virtual environment
 .venv/
 
@@ -13,3 +16,7 @@ chroma_db/
 
 # Logs
 *.log
+
+# Test / tooling
+.pytest_cache/
+data/

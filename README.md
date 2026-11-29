@@ -123,6 +123,103 @@ TAXAI INTELLIGENCE is an AI-assisted document intelligence and research tool. It
 
 ## Project Status
 
-**MVP 1 — In Development**
+**MVP 1 — Implemented & Runnable**
 
-Building the foundation for an AI-powered Indian Income Tax document intelligence platform using RAG, semantic search, embeddings, vector databases, and LLMs.
+A working, modular RAG application with a Streamlit UI, DeepSeek-backed
+grounded answering, ChromaDB vector storage, and a passing test suite.
+
+---
+
+## Quickstart
+
+```bash
+# 1. Create and activate a virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# 2. Install dependencies
+
+pip install -r requirements.txt
+
+# 3. Configure secrets
+cp env.sample .env          # then edit .env and set DEEPSEEK_API_KEY
+
+# 4. (optional) generate a sample tax PDF for testing
+python -m scripts.make_sample_pdf     # writes data/sample_income_tax.pdf
+
+# 5. Run the app
+streamlit run app.py
+```
+
+Open http://localhost:8501, upload Income Tax PDFs in the sidebar, then ask
+questions in the chat.
+
+### Run the tests
+
+```bash
+pytest                # runs the full suite under tests/
+```
+
+### Ingest documents from the CLI
+
+```bash
+python -m scripts.ingest_cli data/sample_income_tax.pdf
+python -m scripts.ingest_cli --clear path/to/more/*.pdf
+```
+
+---
+
+## Project Structure
+
+```
+taxai-intelligence/
+├── app.py                      # Streamlit UI (presentation layer)
+├── config/
+│   └── settings.py             # central, env-driven configuration
+├── core/                       # AI processing + orchestration
+│   ├── pdf_loader.py           # PDF -> per-page text (pypdf)
+│   ├── text_utils.py           # cleaning, section detection, chunking
+│   ├── embeddings.py           # Sentence-Transformers wrapper (+ fallback)
+│   ├── vector_store.py         # ChromaDB wrapper
+│   ├── retriever.py            # semantic + section-aware retrieval
+│   ├── context_builder.py      # citation-labelled prompt context
+│   ├── llm_client.py           # DeepSeek client (OpenAI-compatible)
+│   ├── response_validator.py   # grounding / citation checks
+│   └── rag_pipeline.py         # end-to-end orchestration
+├── scripts/
+│   ├── ingest_cli.py           # CLI ingestion
+│   └── make_sample_pdf.py      # dependency-free sample PDF generator
+├── tests/                      # pytest suite (unit + e2e, LLM mocked)
+├── utils/logger.py             # structured logging
+└── requirements.txt
+```
+
+## How It Works
+
+**Ingestion:** PDF -> per-page text (`pypdf`) -> clean -> overlapping chunk ->
+detect tax sections (e.g. `80C`) -> embed (`all-MiniLM-L6-v2`) -> upsert into
+ChromaDB with `source` / `page` / `section` metadata.
+
+**Query:** embed question -> semantic search (with optional section-aware
+metadata filter) -> relevance floor -> build `[S1]...`-cited context ->
+DeepSeek answer -> grounding validation -> response + sources.
+
+**Graceful degradation:**
+
+- No `DEEPSEEK_API_KEY` -> returns grounded, cited excerpts (extractive mode).
+- `sentence-transformers` unavailable -> deterministic hashing-embedding fallback.
+- No indexed documents -> clear prompt to upload sources.
+
+## Configuration
+
+All tunables live in `config/settings.py` and are overridable via `.env`
+(see `env.sample`): embedding model, vector path, chunk size/overlap,
+`TOP_K`, context budget, relevance floor, DeepSeek model and parameters.
+
+## Reliability & Grounding
+
+- Retrieval relevance threshold to avoid low-signal context.
+- Citation tags validated against provided sources.
+- Lexical-overlap heuristic flags potential unsupported content.
+- Explicit "not found in documents" behaviour instead of guessing.
+- Mandatory disclaimer surfaced in the UI and every answer.
