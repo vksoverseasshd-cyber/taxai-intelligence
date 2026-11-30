@@ -6,14 +6,26 @@ without loading embedding models or vector databases.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List
 
-# Section-aware patterns, e.g. "Section 80C", "Sec. 24(b)", "u/s 10(14)".
+# One section id: "80C", "115BAC", "24(b)", "10(14)", "80CCD (1)".
+_SECTION_ID = r"[0-9]{1,3}(?![0-9])[A-Z]{0,4}(?:\s*\([0-9a-zA-Z]+\))?(?![A-Za-z0-9])"
+# A further id in a list must carry letters or a bracket ("80CCC", "10(14)"),
+# so "Section 80C and 2 children" doesn't tag a section "2".
+_SECTION_ID_MORE = (
+    r"[0-9]{1,3}(?![0-9])(?:[A-Z]{1,4}(?:\s*\([0-9a-zA-Z]+\))?|\s*\([0-9a-zA-Z]+\))"
+    r"(?![A-Za-z0-9])"
+)
+# A keyword followed by one id or a list of ids, e.g. "Section 80C",
+# "Sec. 24(b)", "u/s 10(14)", "Sections 80C, 80DDB, 80TTA",
+# "u/s 80C, 80CCC & 80CCD (1)".
 _SECTION_RE = re.compile(
-    r"(?:\bsection|\bsec\.?|\bu/s\.?)\s*([0-9]{1,3}[A-Z]{0,4}(?:\s*\([0-9a-zA-Z]+\))?)",
+    rf"(?:\bsections?|\bsecs?\.?|\bu/s\.?)\s*"
+    rf"({_SECTION_ID}(?:\s*(?:,|&|/|\band\b|\bor\b)\s*{_SECTION_ID_MORE})*)",
     re.IGNORECASE,
 )
+_SECTION_ID_RE = re.compile(_SECTION_ID, re.IGNORECASE)
 
 # A bare section reference with no keyword, e.g. "80C", "80ttb", "10(14)".
 # It must carry letters or a bracketed clause, so plain numbers ("50 lakh",
@@ -41,10 +53,17 @@ class Chunk:
     index: int
     source: str
     page: int | None = None
-    section: str | None = None
+    section: str | None = None  # first section mentioned (kept for display)
+    sections: List[str] = field(default_factory=list)  # every section mentioned
 
     def metadata(self) -> dict:
-        """Flatten to a Chroma-friendly metadata dict (scalars only)."""
+        """Flatten to a Chroma-friendly metadata dict (scalars only).
+
+        Chroma metadata values must be scalars, so each section a chunk
+        mentions becomes its own boolean flag, e.g. ``{"sec:80D": True}``.
+        A filter on ``sec:80D`` then finds every chunk that mentions 80D,
+        not only chunks where 80D happens to be the first section.
+        """
         meta = {
             "source": self.source,
             "chunk_index": self.index,
@@ -53,7 +72,14 @@ class Chunk:
             meta["page"] = self.page
         if self.section:
             meta["section"] = self.section
+        for sec in self.sections:
+            meta[section_flag(sec)] = True
         return meta
+
+
+def section_flag(section: str) -> str:
+    """Metadata key that marks a chunk as mentioning ``section``."""
+    return f"sec:{normalize_section(section)}"
 
 
 def clean_text(raw: str) -> str:
@@ -92,6 +118,17 @@ def _bare_section(text: str) -> str | None:
     return None
 
 
+def detect_sections(text: str) -> List[str]:
+    """Every section referenced with a keyword, in order, without duplicates."""
+    found: List[str] = []
+    for match in _SECTION_RE.finditer(text or ""):
+        for sid in _SECTION_ID_RE.finditer(match.group(1)):
+            sec = normalize_section(sid.group(0))
+            if sec not in found:
+                found.append(sec)
+    return found
+
+
 def detect_section(text: str, allow_bare: bool = False) -> str | None:
     """Return the first tax section reference found in ``text`` (if any).
 
@@ -101,9 +138,9 @@ def detect_section(text: str, allow_bare: bool = False) -> str | None:
     bare id such as "80C" or "10(14)" also counts.
     """
     text = text or ""
-    match = _SECTION_RE.search(text)
-    if match:
-        return normalize_section(match.group(1))
+    sections = detect_sections(text)
+    if sections:
+        return sections[0]
     return _bare_section(text) if allow_bare else None
 
 
@@ -161,13 +198,15 @@ def build_chunks(
     idx = 0
     for page_no, page_text in enumerate(pages, start=1):
         for piece in chunk_text(page_text, chunk_size, overlap):
+            sections = detect_sections(piece)
             result.append(
                 Chunk(
                     text=piece,
                     index=idx,
                     source=source,
                     page=page_no,
-                    section=detect_section(piece),
+                    section=sections[0] if sections else None,
+                    sections=sections,
                 )
             )
             idx += 1

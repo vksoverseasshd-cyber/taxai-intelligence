@@ -117,3 +117,12 @@ class TestUnsupportedFigures:
     def test_no_partial_number_match(self):
         ctx = ["limit of 15,000"]
         assert scoring.unsupported_figures("limit of ₹1,500", ctx) == ["₹1,500"]
+
+
+def test_figure_right_after_rs_dot_is_supported():
+    ctx = ["Rebate u/s 87A can be claimed to the extent of Rs.12500"]
+    assert scoring.unsupported_figures("Rebate up to Rs. 12,500 [S1].", ctx) == []
+
+
+def test_decimal_tail_is_not_a_match():
+    assert scoring.unsupported_figures("rate 5%", ["rate 1.5% only"]) == ["5%"]

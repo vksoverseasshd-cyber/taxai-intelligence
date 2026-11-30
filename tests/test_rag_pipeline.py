@@ -188,3 +188,11 @@ def test_no_trace_when_llm_not_configured(ingested, monkeypatch):
     monkeypatch.setattr(rp, "get_llm_client", lambda: _UnconfiguredClient())
     result = ingested.answer_question("Section 80C deduction limit")
     assert result.llm_trace is None
+
+
+def test_second_section_in_chunk_is_retrievable(ingested, monkeypatch):
+    """The sample PDF's 80D text shares a chunk with 80C (tagged 80C first)."""
+    monkeypatch.setattr(rp, "get_llm_client", lambda: _FakeClient())
+    result = ingested.answer_question("80D deduction for health insurance")
+    assert result.sources
+    assert any("80D" in c.text for c in result.retrieved)

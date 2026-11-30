@@ -89,7 +89,9 @@ def unsupported_figures(answer: str, context_texts: Sequence[str]) -> List[str]:
     out = []
     for fig in invented_figures(answer):
         variants = _number_variants(fig)
-        if not any(re.search(rf"(?<![\d.]){re.escape(v)}(?!\d)", context) for v in variants):
+        # Not part of a longer number: no digit (or "digit.") right before,
+        # so "Rs.12500" still matches 12500 but "1.5" doesn't match "5".
+        if not any(re.search(rf"(?<!\d)(?<!\d\.){re.escape(v)}(?!\d)", context) for v in variants):
             out.append(fig)
     return out
 

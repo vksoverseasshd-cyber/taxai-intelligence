@@ -12,9 +12,18 @@ from typing import List, Optional
 
 from config import settings
 from core.embeddings import get_embedder
-from core.text_utils import detect_section
+from core.text_utils import detect_section, section_flag
 from core.vector_store import RetrievedChunk, VectorStore, get_vector_store
 from utils.logger import logger
+
+
+def section_filter(section: str) -> dict:
+    """Chroma filter for chunks that mention ``section`` anywhere.
+
+    Matches the per-section flag (``sec:80D``) and, for chunks ingested
+    before flags existed, the single first-section field.
+    """
+    return {"$or": [{"section": section}, {section_flag(section): True}]}
 
 
 class Retriever:
@@ -45,7 +54,7 @@ class Retriever:
             logger.info("Section-aware retrieval for section %s", section)
             try:
                 hits = self._store.query(
-                    query_embedding, top_k=top_k, where={"section": section}
+                    query_embedding, top_k=top_k, where=section_filter(section)
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Section filter query failed: %s", exc)

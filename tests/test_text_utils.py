@@ -119,3 +119,34 @@ class TestBuildChunks:
         meta = chunks[0].metadata()
         assert meta["source"] == "d.pdf"
         assert isinstance(meta["chunk_index"], int)
+
+
+class TestDetectSections:
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("Section 80C - Deductions. Section 80D - Health Insurance", ["80C", "80D"]),
+            ("deductions (Sections 80C, 80DDB, 80TTA) apply", ["80C", "80DDB", "80TTA"]),
+            ("claimed u/s 80C, 80CCC & 80CCD (1) cannot exceed", ["80C", "80CCC", "80CCD(1)"]),
+            ("Section 80C and 2 children", ["80C"]),  # plain number is not a section
+            ("Section 80C, 2026 rules", ["80C"]),
+            ("Section 80C again and Section 80C", ["80C"]),  # no duplicates
+            ("relates to 115BAC regime", []),  # no keyword
+        ],
+    )
+    def test_detect_sections(self, text, expected):
+        from core.text_utils import detect_sections
+
+        assert detect_sections(text) == expected
+
+
+def test_chunk_metadata_flags_every_section():
+    from core.text_utils import build_chunks
+
+    chunks = build_chunks(
+        ["Section 80C allows 1,50,000. Section 80D allows 25,000 for health insurance."],
+        source="s.pdf",
+    )
+    meta = chunks[0].metadata()
+    assert meta["section"] == "80C"
+    assert meta["sec:80C"] is True and meta["sec:80D"] is True

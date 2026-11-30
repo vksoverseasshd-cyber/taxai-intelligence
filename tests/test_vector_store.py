@@ -153,3 +153,26 @@ class TestReplaceSource:
         assert temp_store.delete_source("a.pdf") == 3
         assert temp_store.delete_source("missing.pdf") == 0
         assert temp_store.count() == 0
+
+
+def test_section_filter_finds_non_first_section(temp_store, embedder):
+    from core.retriever import section_filter
+    from core.text_utils import build_chunks
+
+    chunks = build_chunks(
+        ["Section 80C allows 1,50,000. Section 80D allows 25,000 for insurance."],
+        source="s.pdf",
+    )
+    temp_store.add_chunks(chunks, embedder)
+    hits = temp_store.query(embedder.embed_query("health insurance"), top_k=3,
+                            where=section_filter("80D"))
+    assert len(hits) == 1  # 80D is the chunk's second section
+
+
+def test_section_filter_still_matches_legacy_chunks(temp_store, embedder):
+    from core.retriever import section_filter
+
+    temp_store.add_chunks(_chunks(2), embedder)  # old style: section field only
+    hits = temp_store.query(embedder.embed_query("deduction"), top_k=5,
+                            where=section_filter("80C"))
+    assert len(hits) == 2

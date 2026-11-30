@@ -110,4 +110,6 @@ class TestRelevanceFloor:
         store = _StubStore([_hit(score=0.1)], [_hit(score=0.6)])
         hits = Retriever(store=store).retrieve("Section 80C limit")
         assert [h.score for h in hits] == [0.6]
-        assert store.calls == [{"section": "80C"}, None]
+        from core.retriever import section_filter
+
+        assert store.calls == [section_filter("80C"), None]
