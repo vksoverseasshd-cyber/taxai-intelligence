@@ -74,3 +74,40 @@ class TestValidator:
         built = build_context([_hit(text="completely unrelated context words here")])
         result = validate_answer("Zebra quantum xylophone [S1].", built)
         assert any("overlap" in w.lower() for w in result.warnings)
+
+
+class _StubStore:
+    """Returns canned hits; records the filters it was queried with."""
+
+    def __init__(self, filtered, broad):
+        self._filtered, self._broad, self.calls = filtered, broad, []
+
+    def query(self, embedding, top_k=None, where=None):
+        self.calls.append(where)
+        return list(self._filtered if where else self._broad)
+
+
+class TestRelevanceFloor:
+    def test_weak_hits_are_dropped(self, monkeypatch):
+        from core import retriever as rmod
+
+        monkeypatch.setattr(rmod.settings, "MIN_RELEVANCE_SCORE", 0.35)
+        store = _StubStore([], [_hit(score=0.10), _hit(score=0.20)])
+        assert Retriever(store=store).retrieve("capital of France") == []
+
+    def test_strong_hits_kept_sorted(self, monkeypatch):
+        from core import retriever as rmod
+
+        monkeypatch.setattr(rmod.settings, "MIN_RELEVANCE_SCORE", 0.35)
+        store = _StubStore([], [_hit(score=0.5), _hit(score=0.2), _hit(score=0.7)])
+        hits = Retriever(store=store).retrieve("deduction limit")
+        assert [h.score for h in hits] == [0.7, 0.5]
+
+    def test_weak_section_hits_fall_back_to_broad(self, monkeypatch):
+        from core import retriever as rmod
+
+        monkeypatch.setattr(rmod.settings, "MIN_RELEVANCE_SCORE", 0.35)
+        store = _StubStore([_hit(score=0.1)], [_hit(score=0.6)])
+        hits = Retriever(store=store).retrieve("Section 80C limit")
+        assert [h.score for h in hits] == [0.6]
+        assert store.calls == [{"section": "80C"}, None]

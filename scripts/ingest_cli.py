@@ -35,9 +35,12 @@ def main(argv: list[str] | None = None) -> int:
             continue
         try:
             res = pipeline.ingest_pdf(str(path))
+            replaced = (
+                f", replaced {res.replaced} old chunks" if res.replaced else ""
+            )
             print(
                 f"[OK] {res.source}: {res.pages} pages, "
-                f"{res.chunks} chunks (store total {res.vector_count})"
+                f"{res.chunks} chunks (store total {res.vector_count}{replaced})"
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("Ingest failed for %s", pdf)

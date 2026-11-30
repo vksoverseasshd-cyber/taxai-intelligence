@@ -9,6 +9,7 @@ import streamlit as st
 from config import settings
 from core.pdf_loader import PDFLoadError
 from core.rag_pipeline import get_pipeline
+from core.vector_store import EmbeddingModelMismatch
 from utils.logger import logger
 
 st.set_page_config(
@@ -185,12 +186,16 @@ def _handle_upload(pipeline, uploaded) -> None:
         progress.progress((i - 1) / total, text=f"Ingesting {file.name}…")
         try:
             res = pipeline.ingest_pdf(file)
+            note = (
+                f" Replaced the earlier version ({res.replaced} chunks)."
+                if res.replaced else ""
+            )
             st.success(
                 f"{res.source}: {res.pages} pages → {res.chunks} chunks "
-                f"({res.vector_count} total)."
+                f"({res.vector_count} total).{note}"
             )
             done += 1
-        except PDFLoadError as exc:
+        except (PDFLoadError, EmbeddingModelMismatch) as exc:
             st.error(f"{file.name}: {exc}")
             failed.append(file.name)
         except Exception as exc:  # noqa: BLE001

@@ -1,0 +1,13 @@
+{
+  "include": ["core", "config", "scripts", "tests", "utils"],
+  "exclude": [
+    "**/chroma_db/**",
+    "**/.venv/**",
+    "**/__pycache__/**",
+    "**/logs/**"
+  ],
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.13",
+  "typeCheckingMode": "basic"
+}

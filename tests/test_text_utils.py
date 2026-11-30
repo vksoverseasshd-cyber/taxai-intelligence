@@ -31,7 +31,8 @@ class TestDetectSection:
         "text,expected",
         [
             ("deduction under Section 80C applies", "80C"),
-            ("as per Sec. 24(b) interest", "24(b)"),
+            ("as per Sec. 24(b) interest", "24(B)"),  # normalised to upper case
+            ("deduction u/s 80d", "80D"),
             ("covered by section 10(14)", "10(14)"),
             ("relates to 115BAC regime", None),  # no 'section' keyword
             ("no section mentioned here", None),
@@ -42,6 +43,29 @@ class TestDetectSection:
 
     def test_first_match_wins(self):
         assert detect_section("Section 80C and Section 80D") == "80C"
+
+    @pytest.mark.parametrize(
+        "question,expected",
+        [
+            ("What is the 80c limit?", "80C"),
+            ("80TTB for senior citizens", "80TTB"),
+            ("exemption under 10(14)", "10(14)"),
+            ("24(b) interest on home loan", "24(B)"),
+            ("ITR 1 rules", None),
+            ("income above 50 lakh", None),
+            ("from 1st April", None),
+            ("AY 2026-27 filing", None),
+            ("Form 26AS mismatch", None),
+        ],
+    )
+    def test_bare_sections_in_questions(self, question, expected):
+        assert detect_section(question, allow_bare=True) == expected
+
+    def test_question_and_document_forms_match(self):
+        # The case of the question must not matter for the section filter.
+        assert detect_section("section 80c", allow_bare=True) == detect_section(
+            "Section 80C applies"
+        )
 
 
 class TestChunkText:

@@ -44,9 +44,13 @@ LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", "60"))
 # Maximum characters of retrieved context injected into the prompt.
 MAX_CONTEXT_CHARS = int(os.getenv("MAX_CONTEXT_CHARS", "4000"))
 
-# Minimum similarity score (0-1, higher = more similar) to consider a hit
-# usable as grounding evidence.
-MIN_RELEVANCE_SCORE = float(os.getenv("MIN_RELEVANCE_SCORE", "0.20"))
+# Minimum cosine similarity (0-1, higher = more similar) for a hit to be
+# used as grounding evidence. Hits below it are dropped; if none remain the
+# assistant says the answer is not in the documents.
+# 0.35 was picked from a spot check with all-MiniLM-L6-v2 on the sample KB
+# (in-document questions ~0.45-0.75, out-of-scope/off-topic ~0.05-0.31).
+# Re-tune it with the eval set when one exists.
+MIN_RELEVANCE_SCORE = float(os.getenv("MIN_RELEVANCE_SCORE", "0.35"))
 
 # ---------------------------------------------------------------------------
 # Guardrails (input safety + output grounding policy)
@@ -90,9 +94,9 @@ GUARDRAIL_AUDIT_LOG = os.getenv("GUARDRAIL_AUDIT_LOG", "logs/guardrail_audit.jso
 # Misc
 # ---------------------------------------------------------------------------
 # EXPERIMENT: when True, the app answers general questions from the LLM's
-# own knowledge instead of refusing off-topic queries. Set back to False to
-# restore strict, document-grounded behavior.
-GENERAL_MODE = os.getenv("GENERAL_MODE", "true").lower() in ("1", "true", "yes")
+# own knowledge instead of refusing off-topic queries. Off by default so the
+# app stays strictly document-grounded; set GENERAL_MODE=true in .env to try it.
+GENERAL_MODE = os.getenv("GENERAL_MODE", "false").lower() in ("1", "true", "yes")
 
 LOG_FILE = os.getenv("LOG_FILE", "logs/taxai.log")
 

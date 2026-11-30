@@ -1,0 +1,22 @@
+{
+  "python.defaultInterpreterPath": ".venv/bin/python",
+  "python.terminal.activateEnvironment": true,
+  "python.languageServer": "Pylance",
+  "python.analysis.diagnosticMode": "openFilesOnly",
+  "python.analysis.indexing": true,
+  "python.analysis.packageIndexDepths": [
+    { "name": "core", "depth": 3 },
+    { "name": "config", "depth": 2 },
+    { "name": "scripts", "depth": 1 },
+    { "name": "utils", "depth": 1 },
+    { "name": "tests", "depth": 1 }
+  ],
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/.pytest_cache": true
+  },
+  "search.exclude": {
+    "**/chroma_db": true,
+    "**/.venv": true
+  }
+}

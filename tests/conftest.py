@@ -10,6 +10,18 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
+@pytest.fixture(autouse=True)
+def _strict_mode(monkeypatch):
+    """Run every test in strict, document-grounded mode.
+
+    Keeps results independent of whatever GENERAL_MODE is set to in a
+    developer's .env. Tests for the experiment opt back in explicitly.
+    """
+    from config import settings
+
+    monkeypatch.setattr(settings, "GENERAL_MODE", False)
+
+
 @pytest.fixture(scope="session")
 def sample_pdf_path(tmp_path_factory) -> Path:
     """Build the sample PDF once per test session."""

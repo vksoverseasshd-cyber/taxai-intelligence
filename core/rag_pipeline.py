@@ -34,6 +34,7 @@ class IngestResult:
     pages: int
     chunks: int
     vector_count: int
+    replaced: int = 0  # chunks of an earlier version of this file that were removed
 
 
 @dataclass
@@ -73,7 +74,8 @@ class RAGPipeline:
         if not chunks:
             raise PDFLoadError("Document produced no usable text chunks.")
 
-        written = self.store.add_chunks(chunks, self.embedder)
+        previous = self.store.source_count(source)
+        written = self.store.add_chunks(chunks, self.embedder)  # replaces old
         total = self.store.count()
         logger.info(
             "Ingest complete: %s (%d pages, %d chunks, %d in store)",
@@ -84,6 +86,7 @@ class RAGPipeline:
             pages=len(pages),
             chunks=written,
             vector_count=total,
+            replaced=previous,
         )
 
     # ------------------------------------------------------------------ #

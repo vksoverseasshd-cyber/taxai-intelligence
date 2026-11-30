@@ -17,6 +17,9 @@ from config import settings
 from utils.logger import logger
 
 
+HASHING_MODEL_ID = "hashing-fallback"
+
+
 class _HashingEmbedder:
     """Deterministic bag-of-words hashing embedder (fallback only)."""
 
@@ -79,6 +82,17 @@ class Embedder:
     @property
     def using_fallback(self) -> bool:
         return self._is_fallback
+
+    @property
+    def model_id(self) -> str:
+        """Identifier of the model that actually produces the vectors.
+
+        Stored with every chunk so vectors from different models are never
+        mixed in one collection (they share a dimension, so Chroma would not
+        notice on its own).
+        """
+        self._load()
+        return HASHING_MODEL_ID if self._is_fallback else settings.EMBEDDING_MODEL
 
     def embed_documents(self, texts: Sequence[str]) -> List[List[float]]:
         self._load()

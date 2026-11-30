@@ -20,3 +20,11 @@ chroma_db/
 # Test / tooling
 .pytest_cache/
 data/
+
+# Local backups and editor leftovers (never commit)
+chroma_db.backup_*/
+.revert_backup/
+.DS_Store
+
+# Runtime logs, including the guardrail audit log (it records user questions)
+logs/

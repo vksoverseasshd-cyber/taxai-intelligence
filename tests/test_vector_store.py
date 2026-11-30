@@ -81,3 +81,75 @@ class TestVectorStore:
     def test_empty_add_is_noop(self, temp_store):
         temp_store.add([], [], [], [])
         assert temp_store.count() == 0
+
+
+class TestSimilarity:
+    def test_cosine_distance_maps_to_cosine_similarity(self):
+        from core.vector_store import _distance_to_similarity
+
+        assert _distance_to_similarity(0.0) == 1.0   # identical
+        assert _distance_to_similarity(1.0) == 0.0   # unrelated (orthogonal)
+        assert _distance_to_similarity(0.3) == pytest.approx(0.7)
+        assert _distance_to_similarity(1.6) == 0.0   # opposite, clamped
+        assert _distance_to_similarity(None) == 0.0
+
+
+class TestEmbeddingModelGuard:
+    def _with_id(self, embedder, model_id):
+        embedder.model_id = model_id
+        return embedder
+
+    def test_model_recorded_on_chunks(self, temp_store, embedder):
+        temp_store.add_chunks(_chunks(2), self._with_id(embedder, "model-a"))
+        assert temp_store.stored_embedding_model() == "model-a"
+
+    def test_mismatched_model_refused(self, temp_store, embedder):
+        from core.vector_store import EmbeddingModelMismatch
+
+        temp_store.add_chunks(_chunks(2), self._with_id(embedder, "model-a"))
+        with pytest.raises(EmbeddingModelMismatch):
+            temp_store.add_chunks(
+                _chunks(1, source="e.pdf"), self._with_id(embedder, "model-b")
+            )
+        assert temp_store.count() == 2  # nothing written
+
+    def test_same_model_allowed(self, temp_store, embedder):
+        temp_store.add_chunks(_chunks(2), self._with_id(embedder, "model-a"))
+        temp_store.add_chunks(
+            _chunks(1, source="e.pdf"), self._with_id(embedder, "model-a")
+        )
+        assert temp_store.count() == 3
+
+    def test_empty_store_has_no_model(self, temp_store):
+        assert temp_store.stored_embedding_model() is None
+
+
+class TestReplaceSource:
+    def test_reingest_shorter_version_leaves_no_stale_chunks(self, temp_store, embedder):
+        temp_store.add_chunks(_chunks(5, "a.pdf"), embedder)
+        temp_store.add_chunks(_chunks(2, "a.pdf"), embedder)
+        assert temp_store.source_count("a.pdf") == 2
+        assert temp_store.count() == 2
+
+    def test_other_sources_untouched(self, temp_store, embedder):
+        temp_store.add_chunks(_chunks(3, "a.pdf"), embedder)
+        temp_store.add_chunks(_chunks(2, "b.pdf"), embedder)
+        temp_store.add_chunks(_chunks(1, "a.pdf"), embedder)
+        assert temp_store.source_count("a.pdf") == 1
+        assert temp_store.source_count("b.pdf") == 2
+
+    def test_failed_ingest_keeps_previous_version(self, temp_store, embedder):
+        from core.vector_store import EmbeddingModelMismatch
+
+        embedder.model_id = "model-a"
+        temp_store.add_chunks(_chunks(3, "a.pdf"), embedder)
+        embedder.model_id = "model-b"
+        with pytest.raises(EmbeddingModelMismatch):
+            temp_store.add_chunks(_chunks(1, "a.pdf"), embedder)
+        assert temp_store.source_count("a.pdf") == 3
+
+    def test_delete_source(self, temp_store, embedder):
+        temp_store.add_chunks(_chunks(3, "a.pdf"), embedder)
+        assert temp_store.delete_source("a.pdf") == 3
+        assert temp_store.delete_source("missing.pdf") == 0
+        assert temp_store.count() == 0

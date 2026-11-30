@@ -29,6 +29,9 @@ class _FakeClient:
             completion_tokens=20,
         )
 
+    def generate_general(self, question, history=None):
+        return LLMResult(answer="General answer.", model="fake")
+
 
 class _UnconfiguredClient:
     def generate(self, question, context, history=None):
@@ -108,3 +111,44 @@ def test_guardrail_allows_tax_question(ingested, monkeypatch):
     assert result.mode == "llm"
     assert result.guardrail.get("output_decision") in ("allow", "warn")
     assert "trust_score" in result.guardrail
+
+
+def test_unrelated_tax_question_says_not_found(ingested, monkeypatch):
+    """A tax question the documents don't cover must not be answered."""
+    called = {"n": 0}
+
+    class _SpyClient(_FakeClient):
+        def generate(self, *a, **k):
+            called["n"] += 1
+            return super().generate(*a, **k)
+
+    monkeypatch.setattr(rp, "get_llm_client", lambda: _SpyClient())
+    monkeypatch.setattr(rp.settings, "MIN_RELEVANCE_SCORE", 0.99)
+    result = ingested.answer_question("What is the tax on crypto income?")
+    assert result.mode == "no_context"
+    assert not result.sources
+    assert called["n"] == 0
+
+
+def test_general_mode_answers_off_topic(ingested, monkeypatch):
+    """EXPERIMENT path: with GENERAL_MODE on, off-topic goes to the LLM."""
+    monkeypatch.setattr(rp.settings, "GENERAL_MODE", True)
+    monkeypatch.setattr(rp, "get_llm_client", lambda: _FakeClient())
+    result = ingested.answer_question("write me a poem about the moon")
+    assert result.mode == "general"
+    assert not result.sources
+    assert not result.grounded
+
+
+def test_reingest_reports_replacement(pipeline, sample_pdf_path):
+    first = pipeline.ingest_pdf(str(sample_pdf_path))
+    second = pipeline.ingest_pdf(str(sample_pdf_path))
+    assert first.replaced == 0
+    assert second.replaced == first.chunks
+    assert second.vector_count == first.vector_count  # no duplicates
+
+
+def test_lowercase_bare_section_uses_section_filter(ingested, monkeypatch):
+    monkeypatch.setattr(rp, "get_llm_client", lambda: _FakeClient())
+    result = ingested.answer_question("what is the 80c limit")
+    assert any(s.get("section") == "80C" for s in result.sources)

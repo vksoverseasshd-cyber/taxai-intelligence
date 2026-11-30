@@ -9,11 +9,24 @@ import re
 from dataclasses import dataclass
 from typing import List
 
-# Section-aware patterns, e.g. "Section 80C", "Sec. 24(b)", "80D", "10(14)".
+# Section-aware patterns, e.g. "Section 80C", "Sec. 24(b)", "u/s 10(14)".
 _SECTION_RE = re.compile(
-    r"\b(?:section|sec\.?)\s*([0-9]{1,3}[A-Z]{0,3}(?:\s*\([0-9a-zA-Z]+\))?)",
+    r"(?:\bsection|\bsec\.?|\bu/s\.?)\s*([0-9]{1,3}[A-Z]{0,4}(?:\s*\([0-9a-zA-Z]+\))?)",
     re.IGNORECASE,
 )
+
+# A bare section reference with no keyword, e.g. "80C", "80ttb", "10(14)".
+# It must carry letters or a bracketed clause, so plain numbers ("50 lakh",
+# "ITR 1", "AY 2026-27") never match. Only used for user questions.
+_BARE_SECTION_RE = re.compile(
+    r"(?<![\w(/-])([0-9]{1,3}(?:[A-Z]{1,4})?(?:\s*\([0-9A-Z]+\))?)(?![\w(])",
+    re.IGNORECASE,
+)
+# Number suffixes that are not tax sections (ordinals, times, amounts).
+_NOT_SECTION_SUFFIXES = {
+    "st", "nd", "rd", "th", "am", "pm", "k", "l", "cr", "rs", "yr", "yrs",
+    "lac", "lakh", "kg", "km", "gb", "mb",
+}
 
 _WHITESPACE_RE = re.compile(r"[ \t\u00a0]+")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
@@ -56,10 +69,42 @@ def clean_text(raw: str) -> str:
     return text.strip()
 
 
-def detect_section(text: str) -> str | None:
-    """Return the first tax section reference found in ``text`` (if any)."""
+def normalize_section(section: str) -> str:
+    """Canonical form for section ids: upper case, no spaces ("24 (b)" -> "24(B)").
+
+    Applied both when tagging chunks and when reading questions, so
+    "section 80c" in a question matches "Section 80C" in a document.
+    """
+    return re.sub(r"\s+", "", section).upper()
+
+
+def _bare_section(text: str) -> str | None:
+    for match in _BARE_SECTION_RE.finditer(text):
+        token = match.group(1)
+        letters = re.sub(r"[^A-Za-z]", "", token.split("(")[0])
+        if not letters and "(" not in token:
+            continue  # plain number, not a section
+        if letters.lower() in _NOT_SECTION_SUFFIXES:
+            continue  # "1st", "10am", "50L", ...
+        if re.search(r"\bform\s*$", text[: match.start()], re.IGNORECASE):
+            continue  # "Form 26AS", "Form 16A" are forms, not sections
+        return normalize_section(token)
+    return None
+
+
+def detect_section(text: str, allow_bare: bool = False) -> str | None:
+    """Return the first tax section reference found in ``text`` (if any).
+
+    By default a keyword is required ("Section 80C", "Sec. 24(b)",
+    "u/s 10(14)"); this is used to tag document chunks, where bare numbers
+    are too ambiguous. With ``allow_bare=True`` (used for user questions) a
+    bare id such as "80C" or "10(14)" also counts.
+    """
+    text = text or ""
     match = _SECTION_RE.search(text)
-    return match.group(1).strip() if match else None
+    if match:
+        return normalize_section(match.group(1))
+    return _bare_section(text) if allow_bare else None
 
 
 def chunk_text(
