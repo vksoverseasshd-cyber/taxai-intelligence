@@ -9,15 +9,24 @@ grounded fallback (raw retrieved excerpts) instead of failing.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import List, Optional
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
 
 from config import settings
 from utils.logger import logger
 
 
 class LLMError(Exception):
-    """Raised when the LLM call fails."""
+    """Raised when the LLM call fails.
+
+    ``trace`` holds the request that was attempted (see ``LLMResult.trace``),
+    so a failed call can still be inspected.
+    """
+
+    def __init__(self, message: str, trace: Optional[Dict[str, Any]] = None) -> None:
+        super().__init__(message)
+        self.trace = trace
 
 
 class LLMNotConfigured(LLMError):
@@ -54,19 +63,19 @@ class LLMResult:
     model: str
     prompt_tokens: Optional[int] = None
     completion_tokens: Optional[int] = None
+    # Exactly what was sent to and received from the API:
+    #   {"request": {model, temperature, max_tokens, messages},
+    #    "response": <raw JSON from the API> | None,
+    #    "error": str | None, "latency_s": float}
+    # Never contains the API key (that travels in an HTTP header).
+    trace: Dict[str, Any] = field(default_factory=dict)
 
 
 def build_messages(question: str, context: str, history: Optional[List[dict]] = None):
     """Construct chat messages for a grounded RAG answer."""
     messages: List[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
-
-    if history:
-        # Keep the last few turns for conversational continuity.
-        for turn in history[-4:]:
-            role = turn.get("role")
-            content = turn.get("content")
-            if role in ("user", "assistant") and content:
-                messages.append({"role": role, "content": content})
+    # Keep the last few turns for conversational continuity.
+    messages.extend(_history_messages(history))
 
     user_content = (
         f"CONTEXT:\n{context}\n\n"
@@ -96,24 +105,26 @@ class DeepSeekClient:
             )
         return self._client
 
-    def generate(
-        self,
-        question: str,
-        context: str,
-        history: Optional[List[dict]] = None,
-    ) -> LLMResult:
+    def _chat(self, messages: List[dict]) -> LLMResult:
+        """Send one chat completion and record the full request/response."""
         client = self._ensure()
-        messages = build_messages(question, context, history)
+        request = {
+            "model": settings.DEEPSEEK_MODEL,
+            "temperature": settings.LLM_TEMPERATURE,
+            "max_tokens": settings.LLM_MAX_TOKENS,
+            "messages": messages,
+        }
+        trace: Dict[str, Any] = {"request": request, "response": None, "error": None}
+        started = time.perf_counter()
         try:
-            resp = client.chat.completions.create(
-                model=settings.DEEPSEEK_MODEL,
-                messages=messages,
-                temperature=settings.LLM_TEMPERATURE,
-                max_tokens=settings.LLM_MAX_TOKENS,
-            )
+            resp = client.chat.completions.create(**request)
         except Exception as exc:  # noqa: BLE001
+            trace["error"] = str(exc)
+            trace["latency_s"] = round(time.perf_counter() - started, 2)
             logger.error("DeepSeek call failed: %s", exc)
-            raise LLMError(f"LLM request failed: {exc}") from exc
+            raise LLMError(f"LLM request failed: {exc}", trace=trace) from exc
+        trace["latency_s"] = round(time.perf_counter() - started, 2)
+        trace["response"] = _raw_response(resp)
 
         choice = resp.choices[0]
         answer = (choice.message.content or "").strip()
@@ -123,9 +134,17 @@ class DeepSeekClient:
             model=settings.DEEPSEEK_MODEL,
             prompt_tokens=getattr(usage, "prompt_tokens", None),
             completion_tokens=getattr(usage, "completion_tokens", None),
+            trace=trace,
         )
 
-
+    def generate(
+        self,
+        question: str,
+        context: str,
+        history: Optional[List[dict]] = None,
+    ) -> LLMResult:
+        """Grounded RAG answer from the retrieved context."""
+        return self._chat(build_messages(question, context, history))
 
     def generate_general(
         self,
@@ -133,35 +152,44 @@ class DeepSeekClient:
         history: Optional[List[dict]] = None,
     ) -> LLMResult:
         """Answer from the model's own knowledge (no document grounding)."""
-        from core.llm_client import GENERAL_SYSTEM_PROMPT as _GP
-        client = self._ensure()
-        messages: List[dict] = [{"role": "system", "content": _GP}]
-        if history:
-            for turn in history[-4:]:
-                role = turn.get("role")
-                content = turn.get("content")
-                if role in ("user", "assistant") and content:
-                    messages.append({"role": role, "content": content})
+        messages: List[dict] = [{"role": "system", "content": GENERAL_SYSTEM_PROMPT}]
+        messages.extend(_history_messages(history))
         messages.append({"role": "user", "content": question})
+        return self._chat(messages)
+
+
+def _history_messages(history: Optional[List[dict]]) -> List[dict]:
+    """Last few user/assistant turns, dropping anything malformed."""
+    out: List[dict] = []
+    for turn in (history or [])[-4:]:
+        role = turn.get("role")
+        content = turn.get("content")
+        if role in ("user", "assistant") and content:
+            out.append({"role": role, "content": content})
+    return out
+
+
+def _raw_response(resp: Any) -> Any:
+    """The API response as plain JSON-able data (falls back to a summary)."""
+    dump = getattr(resp, "model_dump", None)
+    if callable(dump):
         try:
-            resp = client.chat.completions.create(
-                model=settings.DEEPSEEK_MODEL,
-                messages=messages,
-                temperature=settings.LLM_TEMPERATURE,
-                max_tokens=settings.LLM_MAX_TOKENS,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.error("DeepSeek general call failed: %s", exc)
-            raise LLMError(f"LLM request failed: {exc}") from exc
-        choice = resp.choices[0]
-        answer = (choice.message.content or "").strip()
-        usage = getattr(resp, "usage", None)
-        return LLMResult(
-            answer=answer,
-            model=settings.DEEPSEEK_MODEL,
-            prompt_tokens=getattr(usage, "prompt_tokens", None),
-            completion_tokens=getattr(usage, "completion_tokens", None),
-        )
+            return dump()
+        except Exception:  # noqa: BLE001
+            pass
+    choice = resp.choices[0]
+    usage = getattr(resp, "usage", None)
+    return {
+        "choices": [{
+            "message": {"role": "assistant", "content": choice.message.content},
+            "finish_reason": getattr(choice, "finish_reason", None),
+        }],
+        "usage": {
+            "prompt_tokens": getattr(usage, "prompt_tokens", None),
+            "completion_tokens": getattr(usage, "completion_tokens", None),
+        },
+    }
+
 
 _client: DeepSeekClient | None = None
 

@@ -48,6 +48,9 @@ class AnswerResult:
     error: Optional[str] = None
     usage: dict = field(default_factory=dict)
     guardrail: Optional[dict] = field(default_factory=dict)
+    # The DeepSeek request/response for this answer (see LLMResult.trace);
+    # None when no LLM call was attempted.
+    llm_trace: Optional[dict] = None
 
 
 class RAGPipeline:
@@ -197,6 +200,7 @@ class RAGPipeline:
                     sources=[], retrieved=built.used_chunks,
                     validation=validation, grounded=False,
                     mode="blocked", guardrail=guardrail_meta,
+                    llm_trace=result.trace or None,
                 )
 
             return AnswerResult(
@@ -212,6 +216,7 @@ class RAGPipeline:
                     "completion_tokens": result.completion_tokens,
                 },
                 guardrail=guardrail_meta,
+                llm_trace=result.trace or None,
             )
         except LLMNotConfigured as exc:
             return self._extractive_fallback(
@@ -220,10 +225,12 @@ class RAGPipeline:
             )
         except LLMError as exc:
             logger.error("LLM error, using extractive fallback: %s", exc)
-            return self._extractive_fallback(
+            fallback = self._extractive_fallback(
                 built, reason=str(exc), retrieved=retrieved,
                 guardrail=guardrail_meta,
             )
+            fallback.llm_trace = exc.trace  # the request that failed
+            return fallback
 
 
     def _general_answer(
@@ -248,6 +255,7 @@ class RAGPipeline:
                     "completion_tokens": result.completion_tokens,
                 },
                 guardrail=guardrail_meta,
+                llm_trace=result.trace or None,
             )
         except LLMNotConfigured as exc:
             return AnswerResult(
@@ -264,7 +272,7 @@ class RAGPipeline:
             return AnswerResult(
                 answer=f"I could not answer that ({exc}).",
                 sources=[], retrieved=[], mode="no_context", grounded=False,
-                guardrail=guardrail_meta,
+                guardrail=guardrail_meta, llm_trace=exc.trace,
             )
 
     def _extractive_fallback(

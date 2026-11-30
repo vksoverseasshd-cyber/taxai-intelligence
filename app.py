@@ -29,6 +29,8 @@ def _init_state() -> None:
         st.session_state.messages = []  # list of {role, content, sources, meta}
     if "kb_version" not in st.session_state:
         st.session_state.kb_version = 0
+    if "show_llm_trace" not in st.session_state:
+        st.session_state.show_llm_trace = True
 
 
 def _render_guardrail_badge(guard: dict) -> None:
@@ -70,6 +72,75 @@ def _render_sources(sources: list[dict], retrieved: list) -> None:
             st.caption((chunk.text[:400] + ("…" if len(chunk.text) > 400 else "")))
 
 
+def _render_llm_trace(trace: dict | None) -> None:
+    """Show exactly what was sent to DeepSeek and what came back."""
+    if not trace or not st.session_state.get("show_llm_trace"):
+        return
+    request = trace.get("request") or {}
+    response = trace.get("response")
+    error = trace.get("error")
+    usage = (response or {}).get("usage") or {}
+
+    title = "🔍 DeepSeek request & response"
+    if error:
+        title += " · failed"
+    elif usage:
+        title += (
+            f" · {usage.get('prompt_tokens', '?')} in / "
+            f"{usage.get('completion_tokens', '?')} out tokens"
+        )
+    if trace.get("latency_s") is not None:
+        title += f" · {trace['latency_s']}s"
+
+    with st.expander(title, expanded=False):
+        tab_in, tab_out, tab_raw = st.tabs(
+            ["📤 Input sent", "📥 Output received", "{ } Raw JSON"]
+        )
+
+        with tab_in:
+            st.caption(
+                f"model `{request.get('model')}` · temperature "
+                f"`{request.get('temperature')}` · max_tokens "
+                f"`{request.get('max_tokens')}` · "
+                f"{len(request.get('messages') or [])} messages "
+                "(the API key is sent in a header and is not shown)"
+            )
+            for i, msg in enumerate(request.get("messages") or [], start=1):
+                role = msg.get("role", "?")
+                icon = {"system": "⚙️", "user": "🧑", "assistant": "🤖"}.get(role, "•")
+                content = msg.get("content") or ""
+                st.markdown(f"**{i}. {icon} {role}** · {len(content):,} characters")
+                st.code(content, language=None, wrap_lines=True)
+
+        with tab_out:
+            if error:
+                st.error(f"The request failed: {error}")
+            elif response:
+                choice = (response.get("choices") or [{}])[0]
+                message = choice.get("message") or {}
+                cols = st.columns(4)
+                cols[0].metric("Finish reason", choice.get("finish_reason") or "—")
+                cols[1].metric("Prompt tokens", usage.get("prompt_tokens", "—"))
+                cols[2].metric("Completion tokens", usage.get("completion_tokens", "—"))
+                cols[3].metric("Latency", f"{trace.get('latency_s', '—')}s")
+                if choice.get("finish_reason") == "length":
+                    st.warning(
+                        "DeepSeek stopped at max_tokens, so this answer is cut off. "
+                        "Raise LLM_MAX_TOKENS in .env if this happens often."
+                    )
+                if message.get("reasoning_content"):
+                    st.markdown("**Reasoning returned by the model**")
+                    st.code(message["reasoning_content"], language=None, wrap_lines=True)
+                st.markdown("**Message content (raw, before rendering)**")
+                st.code(message.get("content") or "", language=None, wrap_lines=True)
+
+        with tab_raw:
+            st.markdown("**Request**")
+            st.json(request, expanded=False)
+            st.markdown("**Response**")
+            st.json(response if response is not None else {"error": error}, expanded=False)
+
+
 # --------------------------------------------------------------------------- #
 # Sidebar
 # --------------------------------------------------------------------------- #
@@ -88,6 +159,12 @@ def _sidebar(pipeline) -> None:
                 "grounded excerpts from your documents.",
                 icon="⚠️",
             )
+        st.toggle(
+            "Show DeepSeek request & response",
+            key="show_llm_trace",
+            help="Adds a panel under each answer with the exact messages sent "
+            "to DeepSeek and the raw reply.",
+        )
         if pipeline.embedder.using_fallback:
             st.warning(
                 "Embeddings running on hashing fallback "
@@ -233,6 +310,7 @@ def _render_chat() -> None:
                 _render_guardrail_badge(msg["guardrail"])
             if msg.get("sources"):
                 _render_sources(msg["sources"], msg.get("retrieved", []))
+            _render_llm_trace(msg.get("llm_trace"))
 
     prompt = st.chat_input("Ask a tax question…")
     if prompt:
@@ -268,6 +346,7 @@ def _handle_question(prompt: str) -> None:
 
         if result.sources:
             _render_sources(result.sources, result.retrieved)
+        _render_llm_trace(result.llm_trace)
 
     st.session_state.messages.append(
         {
@@ -276,6 +355,7 @@ def _handle_question(prompt: str) -> None:
             "sources": result.sources,
             "retrieved": result.retrieved,
             "guardrail": result.guardrail or {},
+            "llm_trace": result.llm_trace,
             "meta": {"mode": result.mode, "grounded": result.grounded},
         }
     )

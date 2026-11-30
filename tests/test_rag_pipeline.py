@@ -152,3 +152,39 @@ def test_lowercase_bare_section_uses_section_filter(ingested, monkeypatch):
     monkeypatch.setattr(rp, "get_llm_client", lambda: _FakeClient())
     result = ingested.answer_question("what is the 80c limit")
     assert any(s.get("section") == "80C" for s in result.sources)
+
+
+def test_answer_carries_llm_trace(ingested, monkeypatch):
+    trace = {"request": {"messages": [{"role": "user", "content": "x"}]},
+             "response": {"choices": []}, "error": None}
+
+    class _TracingClient(_FakeClient):
+        def generate(self, *a, **k):
+            res = super().generate(*a, **k)
+            res.trace = trace
+            return res
+
+    monkeypatch.setattr(rp, "get_llm_client", lambda: _TracingClient())
+    result = ingested.answer_question("What is the deduction under Section 80C?")
+    assert result.llm_trace is trace
+
+
+def test_failed_llm_call_trace_kept_on_fallback(ingested, monkeypatch):
+    from core.llm_client import LLMError
+
+    failed = {"request": {"messages": []}, "response": None, "error": "timeout"}
+
+    class _Failing:
+        def generate(self, *a, **k):
+            raise LLMError("LLM request failed: timeout", trace=failed)
+
+    monkeypatch.setattr(rp, "get_llm_client", lambda: _Failing())
+    result = ingested.answer_question("Section 80C deduction limit")
+    assert result.mode == "extractive"
+    assert result.llm_trace is failed
+
+
+def test_no_trace_when_llm_not_configured(ingested, monkeypatch):
+    monkeypatch.setattr(rp, "get_llm_client", lambda: _UnconfiguredClient())
+    result = ingested.answer_question("Section 80C deduction limit")
+    assert result.llm_trace is None

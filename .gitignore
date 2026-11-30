@@ -28,3 +28,6 @@ chroma_db.backup_*/
 
 # Runtime logs, including the guardrail audit log (it records user questions)
 logs/
+
+# Eval run reports: contain long excerpts of the (untracked) source PDFs
+evals/reports/
