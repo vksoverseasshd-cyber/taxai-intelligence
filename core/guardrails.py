@@ -66,7 +66,9 @@ _SECTION_RE = re.compile(r"\b\d{1,3}[A-Z]{0,3}(?:\s*\([0-9a-zA-Z]+\))?\b")
 # PII-ish patterns (flag-only by default).
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE_RE = re.compile(r"\b(?:\+91[\s-]?)?[6-9]\d{9}\b")
-_PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
+# PAN: 5 letters, 4 digits, 1 letter. Case-insensitive: users often type
+# it in lower case ("abcde1234f").
+_PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b", re.IGNORECASE)
 _AADHAAR_RE = re.compile(r"\b\d{4}\s?\d{4}\s?\d{4}\b")
 
 # Off-domain categories that should be caught even though they contain no
@@ -136,6 +138,8 @@ def check_injection(text: str) -> GuardrailDecision:
 
 
 def detect_pii(text: str) -> List[str]:
+    """Kinds of personal data present in ``text`` (email, pan, aadhaar, phone)."""
+    text = text or ""
     findings = []
     if _EMAIL_RE.search(text):
         findings.append("email")
@@ -146,6 +150,28 @@ def detect_pii(text: str) -> List[str]:
     if _PHONE_RE.search(text):
         findings.append("phone")
     return findings
+
+
+# Replacement order matters: emails first (they can contain digits), then
+# Aadhaar (12 digits) before phone (10 digits).
+_PII_MASKS = (
+    (_EMAIL_RE, "[EMAIL]"),
+    (_PAN_RE, "[PAN]"),
+    (_AADHAAR_RE, "[AADHAAR]"),
+    (_PHONE_RE, "[PHONE]"),
+)
+
+
+def mask_pii(text: str) -> str:
+    """Replace personal data with placeholders before text is stored.
+
+    "My PAN is ABCDE1234F" -> "My PAN is [PAN]". Used for everything written
+    to the audit log and the application log.
+    """
+    masked = text or ""
+    for pattern, placeholder in _PII_MASKS:
+        masked = pattern.sub(placeholder, masked)
+    return masked
 
 
 def check_domain(text: str) -> GuardrailDecision:
@@ -200,7 +226,8 @@ def check_input(text: str) -> GuardrailDecision:
         decision = check(text)
         if not decision.allowed:
             logger.warning(
-                "Input guardrail blocked (%s): %r", decision.category, text[:120]
+                "Input guardrail blocked (%s): %r",
+                decision.category, mask_pii(text)[:120],
             )
             return decision
     # PII is non-blocking; attach as flags for awareness.
@@ -266,7 +293,12 @@ def blocked_answer(reason: str) -> str:
 # Audit logging
 # --------------------------------------------------------------------------- #
 def audit(event: dict) -> None:
-    """Append a guardrail/query event to the audit log as a JSON line."""
+    """Append a guardrail/query event to the audit log as a JSON line.
+
+    The question is stored with personal data masked ("My PAN is [PAN]"),
+    and a ``pii`` field lists the kinds that were present, so entries with
+    PII can be found without the log ever holding the values themselves.
+    """
     import json
     import os
     from datetime import datetime, timezone
@@ -274,6 +306,10 @@ def audit(event: dict) -> None:
     try:
         path = settings.GUARDRAIL_AUDIT_LOG
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        event = dict(event)  # never modify the caller's dict
+        if isinstance(event.get("question"), str):
+            event["pii"] = detect_pii(event["question"])
+            event["question"] = mask_pii(event["question"])
         record = {"ts": datetime.now(timezone.utc).isoformat(), **event}
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")

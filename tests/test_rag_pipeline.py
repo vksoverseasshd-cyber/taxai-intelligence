@@ -196,3 +196,17 @@ def test_second_section_in_chunk_is_retrievable(ingested, monkeypatch):
     result = ingested.answer_question("80D deduction for health insurance")
     assert result.sources
     assert any("80D" in c.text for c in result.retrieved)
+
+
+def test_pii_question_answered_and_masked_in_audit(ingested, monkeypatch, _private_audit_log):
+    """End to end: answered, flagged, and the stored question is masked."""
+    import json
+
+    monkeypatch.setattr(rp, "get_llm_client", lambda: _FakeClient())
+    result = ingested.answer_question("My PAN is ABCDE1234F, what is the Section 80C limit?")
+    assert result.mode == "llm"                                   # still answered
+    assert "pii:pan" in result.guardrail["input_flags"]          # flagged
+    records = [json.loads(l) for l in _private_audit_log.read_text().splitlines()]
+    assert records[-1]["question"] == "My PAN is [PAN], what is the Section 80C limit?"
+    assert records[-1]["pii"] == ["pan"]
+    assert "ABCDE1234F" not in _private_audit_log.read_text()

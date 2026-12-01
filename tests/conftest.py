@@ -22,6 +22,20 @@ def _strict_mode(monkeypatch):
     monkeypatch.setattr(settings, "GENERAL_MODE", False)
 
 
+@pytest.fixture(autouse=True)
+def _private_audit_log(monkeypatch, tmp_path):
+    """Send guardrail audit events to a per-test temp file.
+
+    Without this, every pipeline test appended entries to the real
+    logs/guardrail_audit.jsonl, mixing test noise with real usage.
+    """
+    from config import settings
+
+    log = tmp_path / "audit.jsonl"
+    monkeypatch.setattr(settings, "GUARDRAIL_AUDIT_LOG", str(log))
+    return log
+
+
 @pytest.fixture(scope="session")
 def sample_pdf_path(tmp_path_factory) -> Path:
     """Build the sample PDF once per test session."""
