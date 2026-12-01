@@ -41,6 +41,12 @@ LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.1"))
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "512"))
 LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", "60"))
 
+# Print every DeepSeek request and response in full to the terminal that runs
+# the app (stdout only, never to log files). Useful while developing; it shows
+# the system prompt, retrieved document text and user questions (which may
+# contain personal data), so set LLM_TERMINAL_TRACE=false before real use.
+LLM_TERMINAL_TRACE = os.getenv("LLM_TERMINAL_TRACE", "true").lower() in ("1", "true", "yes")
+
 # Maximum characters of retrieved context injected into the prompt.
 MAX_CONTEXT_CHARS = int(os.getenv("MAX_CONTEXT_CHARS", "4000"))
 

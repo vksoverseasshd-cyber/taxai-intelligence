@@ -113,3 +113,39 @@ class TestTrace:
         result = client.generate_general("hello", [{"role": "user", "content": "hi"}])
         roles = [m["role"] for m in result.trace["request"]["messages"]]
         assert roles == ["system", "user", "user"]
+
+
+class TestTerminalTrace:
+    def test_request_and_response_printed(self, monkeypatch, capsys):
+        monkeypatch.setattr(llm_client.settings, "LLM_TERMINAL_TRACE", True)
+        client = _client_with(monkeypatch, _FakeCompletions())
+        client.generate("What is 80C?", "[S1] 80C allows 1,50,000.")
+        out = capsys.readouterr().out
+        assert ">>> DeepSeek REQUEST" in out
+        assert "[1] SYSTEM" in out and "[2] USER" in out
+        assert "What is 80C?" in out                      # the question was sent
+        assert "<<< DeepSeek RESPONSE" in out
+        assert "finish_reason=stop" in out and "in=321 out=12" in out
+        assert "Limit is INR 1,50,000 [S1]." in out       # the reply
+
+    def test_failure_printed(self, monkeypatch, capsys):
+        monkeypatch.setattr(llm_client.settings, "LLM_TERMINAL_TRACE", True)
+        client = _client_with(monkeypatch, _FakeCompletions(fail=True))
+        with pytest.raises(llm_client.LLMError):
+            client.generate("q", "ctx")
+        out = capsys.readouterr().out
+        assert ">>> DeepSeek REQUEST" in out
+        assert "FAILED" in out and "503" in out
+
+    def test_nothing_printed_when_off(self, monkeypatch, capsys):
+        monkeypatch.setattr(llm_client.settings, "LLM_TERMINAL_TRACE", False)
+        client = _client_with(monkeypatch, _FakeCompletions())
+        client.generate("q", "ctx")
+        assert "DeepSeek" not in capsys.readouterr().out
+
+    def test_api_key_never_printed(self, monkeypatch, capsys):
+        monkeypatch.setattr(llm_client.settings, "LLM_TERMINAL_TRACE", True)
+        monkeypatch.setattr(llm_client.settings, "DEEPSEEK_API_KEY", "sk-secret-123")
+        client = _client_with(monkeypatch, _FakeCompletions())
+        client.generate("q", "ctx")
+        assert "sk-secret-123" not in capsys.readouterr().out

@@ -5,6 +5,8 @@ Usage (from the project root):
     python -m evals.run_eval --no-llm     # free: retrieval + guardrails only
     python -m evals.run_eval --only G16 G22
     python -m evals.run_eval --strict     # exit 1 if a target is missed
+    python -m evals.run_eval --only G01 --trace
+                                          # also print the DeepSeek request/response
     python -m evals.run_eval --rescore evals/reports/<file>.json
                                           # re-apply scoring rules, no API calls
 
@@ -273,10 +275,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--no-llm", action="store_true", help="skip DeepSeek; score retrieval and guardrails only")
     parser.add_argument("--only", nargs="+", metavar="ID", help="run only these case ids")
     parser.add_argument("--strict", action="store_true", help="exit 1 if a target is missed or a metric regresses")
+    parser.add_argument("--trace", action="store_true", help="print every DeepSeek request/response to the terminal")
     parser.add_argument("--rescore", metavar="REPORT", help="re-score a saved report with the current rules (no API calls)")
     args = parser.parse_args(argv)
 
     logging.getLogger("TAXAI").setLevel(logging.WARNING)
+    # Full request/response dumps for ~22 calls would bury the results table.
+    settings.LLM_TERMINAL_TRACE = args.trace
     by_id = {c["id"]: c for c in load_cases(None)}
 
     if args.rescore:

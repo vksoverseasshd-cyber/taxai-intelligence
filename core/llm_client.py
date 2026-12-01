@@ -115,6 +115,8 @@ class DeepSeekClient:
             "messages": messages,
         }
         trace: Dict[str, Any] = {"request": request, "response": None, "error": None}
+        if settings.LLM_TERMINAL_TRACE:
+            print(format_request(request), flush=True)
         started = time.perf_counter()
         try:
             resp = client.chat.completions.create(**request)
@@ -122,9 +124,13 @@ class DeepSeekClient:
             trace["error"] = str(exc)
             trace["latency_s"] = round(time.perf_counter() - started, 2)
             logger.error("DeepSeek call failed: %s", exc)
+            if settings.LLM_TERMINAL_TRACE:
+                print(format_response(trace), flush=True)
             raise LLMError(f"LLM request failed: {exc}", trace=trace) from exc
         trace["latency_s"] = round(time.perf_counter() - started, 2)
         trace["response"] = _raw_response(resp)
+        if settings.LLM_TERMINAL_TRACE:
+            print(format_response(trace), flush=True)
 
         choice = resp.choices[0]
         answer = (choice.message.content or "").strip()
@@ -156,6 +162,57 @@ class DeepSeekClient:
         messages.extend(_history_messages(history))
         messages.append({"role": "user", "content": question})
         return self._chat(messages)
+
+
+_WIDE = "=" * 78
+_THIN = "-" * 78
+
+
+def format_request(request: Dict[str, Any]) -> str:
+    """Human-readable dump of a DeepSeek request, for the terminal.
+
+    Shows every message in full and in order. The API key is not part of
+    the request body (it travels in an HTTP header), so it never appears.
+    """
+    messages = request.get("messages") or []
+    lines = [
+        "",
+        _WIDE,
+        f">>> DeepSeek REQUEST  model={request.get('model')}  "
+        f"temperature={request.get('temperature')}  "
+        f"max_tokens={request.get('max_tokens')}  messages={len(messages)}",
+        _WIDE,
+    ]
+    for i, msg in enumerate(messages, start=1):
+        content = msg.get("content") or ""
+        lines.append(f"[{i}] {str(msg.get('role', '?')).upper()}  ({len(content):,} chars)")
+        lines.append(content)
+        lines.append(_THIN)
+    return "\n".join(lines)
+
+
+def format_response(trace: Dict[str, Any]) -> str:
+    """Human-readable dump of the DeepSeek reply (or the error), for the terminal."""
+    latency = trace.get("latency_s")
+    if trace.get("error"):
+        return "\n".join([
+            f"<<< DeepSeek RESPONSE  FAILED after {latency}s",
+            str(trace["error"]),
+            _WIDE,
+        ])
+    response = trace.get("response") or {}
+    choice = (response.get("choices") or [{}])[0]
+    message = choice.get("message") or {}
+    usage = response.get("usage") or {}
+    lines = [
+        f"<<< DeepSeek RESPONSE  {latency}s  finish_reason={choice.get('finish_reason')}  "
+        f"tokens in={usage.get('prompt_tokens')} out={usage.get('completion_tokens')}",
+        _THIN,
+    ]
+    if message.get("reasoning_content"):
+        lines += ["[reasoning]", message["reasoning_content"], _THIN]
+    lines += [message.get("content") or "", _WIDE]
+    return "\n".join(lines)
 
 
 def _history_messages(history: Optional[List[dict]]) -> List[dict]:
